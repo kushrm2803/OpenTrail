@@ -2,30 +2,51 @@
 
 OpenTrail is a local contribution assistant. Discover open-source projects, explore unfamiliar Python code, investigate GitHub issues and review proposed fixes with source citations. Inference runs locally without a paid API.
 
+## Demo
+
+<details>
+<summary>Investigation</summary>
+
+See the plan, activity log and cited findings for a saved PyJWT snapshot.
+
+![OpenTrail investigation with a plan, activity log and cited report](docs/screenshots/investigation.png)
+
+</details>
+
+<details>
+<summary>Repository discovery</summary>
+
+Find and import repositories based on your language, experience and interests.
+
+![OpenTrail repository recommendations alongside the search preferences](docs/screenshots/repository-discovery.png)
+
+</details>
+
+<details>
+<summary>Architecture graph</summary>
+
+Trace which indexed Python files use `jwt/algorithms.py` and which files it depends on.
+
+![OpenTrail architecture graph centered on jwt/algorithms.py](docs/screenshots/architecture.png)
+
+</details>
+
+<details>
+<summary>Repository onboarding</summary>
+
+Read a short project overview with links to source documentation and setup commands.
+
+![OpenTrail onboarding guide with project sources and setup commands](docs/screenshots/onboarding.png)
+
+</details>
+
 ## How it works
 
-```mermaid
-flowchart TD
-    GitHub["Public repositories and issues"] --> Discover["Discover and select a repository"]
-    Discover --> Snapshot["Pin a commit and filter files"]
-    Snapshot --> Index["Parse Python and build the keyword index"]
-    Index --> Search["Explorer, keyword search and optional hybrid search"]
-    Snapshot --> Onboarding["Onboarding from repository docs and indexed source"]
-    GitHub --> Issue["Select an issue or describe a failure"]
-    Index --> Investigation["LangGraph investigation"]
-    Issue --> Investigation
-    Investigation --> Evidence["Repository MCP reads pinned source, relationships and docs"]
-    Evidence --> Report["Cited report or request for clarification"]
-    Report --> Draft["Propose a patch when evidence supports a fix"]
-    Draft --> Review["Review the complete diff"]
-    Review --> Export["Download the diff and report"]
-    Review --> Copy["Approve and apply to a separate copy"]
-    Copy --> Validate["Approve and run trusted fixture checks"]
-```
-
-- **Import and search.** OpenTrail stores a read-only Git snapshot at a specific commit. It parses Python with the AST, records definitions and searchable sections in SQLite, and uses NetworkX for static relationships. Hybrid search combines SQLite FTS5 keyword rankings with BGE embeddings stored in local Qdrant. The embeddings are built when a semantic or hybrid search first needs them.
-- **Investigation.** LangGraph saves the investigation in SQLite so it can resume from the same commit. The repository MCP server reads source, related definitions and documentation from that snapshot. The local Qwen model uses this evidence to explain the probable cause or identify what information is missing.
-- **Review and delivery.** When the evidence supports a fix, OpenTrail can draft edits against the pinned files. The review shows each file’s changes before approval. Approved edits can be applied together to a separate copy. The bundled exercises support separately approved checks through the validation MCP server, and the diff can be downloaded for use in a local clone.
+1. **Discover a repository.** Find public GitHub projects and issues that match your preferences.
+2. **Import a snapshot.** OpenTrail pins a commit, filters files, indexes Python definitions in SQLite, and uses NetworkX to map static relationships.
+3. **Explore the code.** Browse files and dependencies, generate an onboarding guide from the repository docs, or search the snapshot. Hybrid search combines SQLite keyword results with BGE embeddings stored in Qdrant. The first vector search builds those embeddings locally.
+4. **Investigate an issue.** Pick a GitHub issue or describe a failure. The repository MCP server reads pinned code and documentation, and the local Qwen model uses that evidence to report a probable cause or ask for clarification. LangGraph saves progress so you can resume.
+5. **Review and export a fix.** When the evidence supports a fix, review the proposed changes file by file. Download the Git-compatible diff for your clone, or approve it for application to a separate copy. The bundled exercises also offer separately approved checks through the validation MCP server.
 
 ## Architecture and technologies
 
@@ -134,7 +155,9 @@ Open the local URL printed by Vite. GitHub discovery and imports require interne
 
 ## Scope and limitations
 
-Analysis targets public repositories with Python source. Above 100,000 KB of GitHub-reported repository size, OpenTrail downloads a shallow, pinned Git snapshot and fetches only selected source and documentation blobs. The selection budget is 1,000 candidate files, 20 MiB combined and 256 KiB per file. Explorer and investigation reports identify partial coverage. If import indexing stops, retry from the last saved batch.
+Discovery supports multiple languages, including C++. Source indexing and the architecture graph cover Python files (`.py` and `.pyi`). A C++ repository may show Python build scripts or tooling in the graph. Repositories without eligible Python files have no architecture graph.
+
+Above 100,000 KB of GitHub-reported repository size, OpenTrail downloads a shallow, pinned Git snapshot and fetches only selected source and documentation blobs. The selection budget is 1,000 candidate files, 20 MiB combined and 256 KiB per file. Explorer and investigation reports identify partial coverage. If import indexing stops, retry from the last saved batch.
 
 Keyword search is available after the import. The first semantic or hybrid search builds embeddings on the CPU in batches. A large snapshot can take several minutes. Completed vector batches are saved in Qdrant and reused on retry.
 
