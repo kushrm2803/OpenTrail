@@ -139,7 +139,8 @@ workflow.add_node("investigate_cause", investigate_cause)
 workflow.add_edge("investigate_cause", END)
 workflow.add_conditional_edges(START, lambda state: state.get("action"), {
     "apply": "apply_copy", "validate": "validate", "repair": "begin_repair",
-    "patch": "propose_patch", None: "choose_focus", "review": "review_evidence", "report": "investigate_cause", "message": "investigate_cause",
+    "patch": "propose_patch", None: "choose_focus", "lookup": "collect_evidence",
+    "review": "review_evidence", "report": "investigate_cause", "message": "investigate_cause",
 })
 workflow.add_node("plan_investigation", plan_investigation)
 workflow.add_conditional_edges("choose_focus", lambda state: state["action"],

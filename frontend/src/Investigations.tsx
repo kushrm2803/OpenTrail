@@ -47,6 +47,27 @@ type Run = SavedRun & {
   evidence: {file_path: string, symbol: string, start_line: number, end_line: number}[]
 }
 
+function issueInline(text: string) {
+  return text.split(/(\x60[^\x60]+\x60|\*\*[^*]+\*\*)/g).map((part, index) => {
+    if (index % 2 === 0) return part
+    if (part.startsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>
+    return <code key={index} className="rounded bg-slate-100 px-1">{part.slice(1, -1)}</code>
+  })
+}
+
+function IssueDescription({body}: {body: string}) {
+  return <div className="my-3 space-y-2 break-words text-sm">
+    {body.split(/^[ \t]*\x60\x60\x60[^\n]*$/m).map((block, index) => index % 2 === 1
+      ? <pre key={index} className="overflow-auto rounded bg-slate-100 p-3"><code>{block.replace(/^\n|\n$/g, '')}</code></pre>
+      : <div key={index} className="space-y-2">{block.split('\n').map((line, row) => {
+        if (!line.trim()) return null
+        const heading = line.match(/^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/)
+        return heading ? <h3 key={row} className="font-semibold">{issueInline(heading[1])}</h3>
+          : <p key={row}>{issueInline(line)}</p>
+      })}</div>)}
+  </div>
+}
+
 function PatchInstructions({filename, files, repo}: {filename: string, files: string[], repo: Snapshot}) {
   const [commands, setCommands] = useState<string[]>()
   const branch = filename.slice(0, -4)
@@ -200,14 +221,17 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
   const patch = run?.patch
   const validation = patch?.validation
   const ready = run?.status === 'evidence_ready'
+  const canRefine = ready && Boolean(run.error) && run.searches.length < run.max_searches
   const finished = run?.status === 'awaiting_approval' || run?.status === 'reported' || run?.status === 'supported' || run?.status === 'needs_clarification'
   const exhausted = run?.status === 'no_matches'
   const interrupted = run?.status === 'interrupted'
   const changed = run && run.commit_sha !== repo.commit_sha
+  const [issueTitle, ...issueBody] = run?.issue_number ? run.issue.split(/\r?\n/) : []
 
   return <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_16rem]">
     <section className="panel min-w-0 p-5">
-      <h2 className="whitespace-pre-line break-words">{run?.issue ?? 'Start an investigation'}</h2>
+      <h2 className="whitespace-pre-line break-words">{issueTitle ? issueInline(issueTitle) : run?.issue ?? 'Start an investigation'}</h2>
+      {issueBody.some(line => line.trim()) && <IssueDescription body={issueBody.join('\n')}/>}
       {!run && !isFixture(repo.id) && <div className="my-4">
         <button disabled={busy} className="text-sm font-semibold text-emerald-800" onClick={suggestIssues}>Browse GitHub issues</button>
         <form className="my-3 flex flex-wrap items-center gap-2" onSubmit={event => {
@@ -241,7 +265,7 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="min-w-0 break-all">{index + 1}. Check {step.check} in <code>{step.query}</code></span>
               {run.searches.includes(step.query) ? <span className="text-xs">Searched</span>
-                : !ready && !exhausted && !finished && !changed && !interrupted && <button type="button" disabled={busy}
+                : (!ready || canRefine) && !exhausted && !finished && !changed && !interrupted && <button type="button" disabled={busy}
                   className="text-xs font-semibold text-emerald-900 underline" onClick={() => {
                     if (!focus.current) return
                     focus.current.value = step.query
@@ -406,7 +430,7 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
       {ready && !changed && <div className="mt-4">
         <button type="button" disabled={busy} className="inline-flex items-center gap-2 rounded-md bg-emerald-800 px-4 py-2 text-sm font-semibold !text-white"
           onClick={() => load(() => request<Run>(`runs/${run.run_id}/review`, 'POST', {checkpoint_id: run.checkpoint_id}))}>
-          {busy ? 'Reviewing locally…' : 'Review evidence'}
+          {busy ? 'Reviewing locally…' : run.error ? 'Retry evidence review' : 'Review evidence'}
         </button>
         <p className="mt-2 text-xs text-slate-600">Inspects the top match, linked code and documentation with the local model.
           {' '}If needed, OpenTrail can check one unused plan step within the search limit.</p>
@@ -414,14 +438,13 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
       {exhausted && <p role="status">Search limit reached. No matching Python sections found.</p>}
       {run?.status === 'needs_clarification' && <p role="status">Search limit reached. Start a new investigation with more detail.</p>}
       {changed && <p role="alert">This run belongs to an earlier commit. Start a new investigation to use this snapshot.</p>}
-      {!ready && !exhausted && !finished && !changed && <form onSubmit={submit} key={run?.checkpoint_id ?? 'new'} className="mt-4">
-        {run?.review && !interrupted && <label className="mb-3 block">Additional context (optional)
+      {(!ready || canRefine) && !exhausted && !finished && !changed && <form onSubmit={submit} key={run?.checkpoint_id ?? 'new'} className="mt-4">
+        {run && (run.review || run.error) && !interrupted && <label className="mb-3 block">Additional context (optional)
           <textarea name="clarification" placeholder="Example input, expected behavior, and observed output"
             maxLength={300} rows={2} disabled={busy} defaultValue={run.clarification}
             className="mt-2 block w-full rounded-md border border-slate-300 p-2"/>
         </label>}
-        {interrupted ? <p>{run?.action === 'plan' ? 'Resume the interrupted planning step.' :
-          <>Resume the interrupted lookup for <code>{run?.query}</code>.</>}</p>
+        {interrupted ? <p>Resume the interrupted step with its saved inputs.</p>
           : run ? <label>Which Python symbol or keywords should OpenTrail check{run.searches.length ? ' next' : ''}?
             <input ref={focus} name="input" required maxLength={120} disabled={busy} placeholder="e.g. escape_silent"
               className="mt-2 block w-full rounded-md border border-slate-300 p-2"/>
@@ -431,7 +454,8 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
           </label>}
         <button disabled={busy} className="mt-3 inline-flex items-center gap-2 rounded-md bg-emerald-800 px-4 py-2 text-sm font-semibold !text-white">
           {busy && <LoaderCircle size={15} className="animate-spin"/>}
-          {busy ? 'Working…' : !run ? 'Save investigation' : interrupted ? 'Resume saved step' : 'Resume investigation'}
+          {busy ? 'Working…' : !run ? 'Save investigation' : interrupted ? 'Resume saved step' :
+            canRefine ? 'Search a different symbol' : 'Resume investigation'}
         </button>
       </form>}
     </section>
@@ -440,7 +464,8 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
         <h2 className="text-base">Activity</h2>
         {events.map((label, index) => <p key={index} className="mt-2 text-sm text-slate-600">{label}</p>)}
         <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-emerald-800">
-          {busy ? <><LoaderCircle className="animate-spin" size={14}/>Working locally…</> : run.error ? 'Paused' :
+          {busy ? <><LoaderCircle className="animate-spin" size={14}/>Working locally…</> : run.error ?
+            (ready ? 'Evidence review needs attention' : run.status === 'awaiting_query' ? 'Waiting for a search term' : 'Action needed') :
             run.status === 'awaiting_approval' ? 'Awaiting diff review' : validation ? (validation.passed ? 'Selected checks passed' : 'Checks failed') : run.diagnosis ? 'Report saved' : finished || exhausted ? 'Finished' : 'Awaiting input'}
         </p>
       </div>}
@@ -453,7 +478,7 @@ export function Investigations({repo, runId}: {repo: Snapshot, runId?: string}) 
       {history.map(item => <button key={item.run_id} disabled={busy} aria-pressed={item.run_id === run?.run_id}
         className="mt-2 block w-full rounded-md p-2 text-left text-sm hover:bg-emerald-50 aria-pressed:bg-emerald-50"
         onClick={() => load(() => request<Run>('runs/' + item.run_id))}>
-        <span className="line-clamp-2 break-words">{item.issue}</span>
+        <span className="line-clamp-2 break-words">{issueInline(item.issue.split(/\r?\n/, 1)[0])}</span>
         <span className="text-xs text-slate-600">{item.commit_sha.slice(0,8)} · {item.run_id.slice(0,8)}</span>
       </button>)}
     </aside>

@@ -1,4 +1,5 @@
 import os
+from importlib import import_module
 from contextlib import closing
 from uuid import UUID, uuid4
 
@@ -10,9 +11,48 @@ from app.agents.nodes import planning
 from app.agents.nodes.planning import validate_plan
 from app.agents.runs import (
     Checkpoint, create_plan,
-    ResumeInvestigation, StartInvestigation, final_report, get_run, recent_runs, resume_run, start_investigation,
+    ResumeInvestigation, StartInvestigation, config, final_report, get_run, recent_runs, resume_run, run_store, start_investigation,
 )
 from app.ingestion.repositories import repository_details
+
+
+def test_interrupted_lookup_and_failed_review_can_resume_in_the_same_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(preferences, "DATABASE", tmp_path / "local.sqlite3")
+    repository_details(8)
+    with closing(preferences.open_database()) as db, db:
+        db.execute("INSERT INTO repositories (id, files, commit_sha, chunk_count) VALUES (8, '[]', ?, 2)", ("c" * 40,))
+    saved = start_investigation(StartInvestigation(repository_id=8, issue="Check input validation"))
+    run_id = UUID(saved["run_id"])
+    workflow = import_module("app.agents.workflows.investigation")
+    queries = []
+
+    async def retrieve(state):
+        queries.append(state["query"])
+        if len(queries) == 1:
+            raise AssertionError("Simulate interruption after saving the query.")
+        return [{"file_path": "example.py", "symbol": state["query"], "start_line": len(queries), "end_line": len(queries)}]
+
+    monkeypatch.setattr(workflow, "retrieve", retrieve)
+    with pytest.raises(HTTPException) as missing:
+        resume_run(run_id, ResumeInvestigation(checkpoint_id=saved["checkpoint_id"]))
+    assert missing.value.status_code == 422
+    with pytest.raises(AssertionError, match="Simulate interruption"):
+        resume_run(run_id, ResumeInvestigation(checkpoint_id=saved["checkpoint_id"], query="validate"))
+    interrupted = get_run(run_id)
+    assert interrupted["status"] == "interrupted"
+    reviewed = resume_run(run_id, ResumeInvestigation(checkpoint_id=interrupted["checkpoint_id"]))
+    assert reviewed["status"] == "evidence_ready" and reviewed["searches"] == ["validate"]
+
+    with run_store() as (_, graph):
+        graph.update_state(config(str(run_id)), {"error": "The review did not return valid source references."},
+                           as_node="review_evidence")
+    paused = get_run(run_id)
+    refined = resume_run(run_id, ResumeInvestigation(checkpoint_id=paused["checkpoint_id"], query="check_input",
+                                                       clarification="The empty input is the relevant case."))
+    assert refined["run_id"] == str(run_id) and refined["commit_sha"] == saved["commit_sha"]
+    assert refined["searches"] == ["validate", "check_input"] and refined["error"] is None
+    assert [item["symbol"] for item in refined["evidence"]] == ["check_input", "validate"]
+    assert refined["clarification"] == "The empty input is the relevant case."
 
 
 def test_plan_only_uses_saved_definition_locations():

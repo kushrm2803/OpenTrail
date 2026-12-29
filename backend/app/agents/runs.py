@@ -59,12 +59,12 @@ class Message(Checkpoint):
 
 class ResumeInvestigation(Checkpoint):
     clarification: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
-    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
 
     @field_validator("query")
     @classmethod
     def valid_query(cls, value: str) -> str:
-        if not any(char.isalnum() for char in value):
+        if value and not any(char.isalnum() for char in value):
             raise ValueError("Enter a Python symbol or keywords.")
         return value
 
@@ -399,8 +399,12 @@ def advance(run_id: UUID, payload: Checkpoint, action: str = "resume"):
             }
             retry_report = action == "report" and saved["status"] == "reported" and not saved.get("patch")
             replay = action == "resume" and saved["status"] == "interrupted"
-            if saved["status"] != required[action] and not retry_report and not replay:
+            refine = (action == "resume" and saved["status"] == "evidence_ready" and saved.get("error")
+                      and len(saved["searches"]) < MAX_SEARCHES)
+            if saved["status"] != required[action] and not (retry_report or replay or refine):
                 raise HTTPException(409, "This action is unavailable at the saved step.")
+            if isinstance(payload, ResumeInvestigation) and not replay and not payload.query:
+                raise HTTPException(422, "Enter a Python symbol or keywords.")
             patch = saved.get("patch", {})
             if action in {"apply", "validate", "repair"} and patch.get("decision") != "approved":
                 raise HTTPException(409, "Approve the current draft first.")
@@ -445,7 +449,9 @@ def advance(run_id: UUID, payload: Checkpoint, action: str = "resume"):
                 # Replay the pending node with its saved input after a crash.
                 command = None
             elif isinstance(payload, ResumeInvestigation):
-                command = Command(resume={"query": payload.query, "clarification": payload.clarification})
+                details = {"query": payload.query, "clarification": payload.clarification or saved.get("clarification", "")}
+                command = ({**details, "action": "lookup", "error": None, "automatic": False, "autonomous": False}
+                           if refine else Command(resume=details))
             else:
                 if action == "plan" and saved.get("plan"):
                     raise HTTPException(409, "This checkpoint already has a plan.")
