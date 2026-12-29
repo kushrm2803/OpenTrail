@@ -1,0 +1,21 @@
+fastapi>=0.115,<1
+pydantic>=2.11,<3
+uvicorn>=0.34,<1
+python-dotenv>=1,<2
+httpx>=0.28,<1
+mcp>=1.30,<2
+pytest>=8,<10
+torch>=2.6,<3
+sentence-transformers>=5,<6
+qdrant-client>=1.15,<2
+networkx>=3.4,<4
+ollama>=0.6,<1
+langsmith>=0.4,<1
+langchain-core>=1,<2
+langchain-ollama>=1.1,<2
+langgraph>=1.0.10,<2
+langgraph-checkpoint-sqlite>=3.0.1,<4
+# Compatible Windows wheels for the local CPU environment.
+regex==2025.11.3; sys_platform == "win32"
+uuid-utils==0.12.0; sys_platform == "win32"
+scikit-learn==1.7.2; sys_platform == "win32"
